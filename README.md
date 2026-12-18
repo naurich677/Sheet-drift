@@ -1,6 +1,6 @@
 # Sheet Drift
 
-Compare two CSV exports by a stable ID before replacing or importing a table.
+Compare two CSV exports by a stable row key before replacing or importing a table.
 For example, compare the export you sent to a spreadsheet with the file it
 returned. Catch missing rows, changed values, header drift, or an ID such as
 `00124` that may have come back as `124`.
@@ -17,10 +17,27 @@ python3 -m unittest -v
 
 Files are read locally and never modified. The JSON report includes counts,
 column names, and physical line numbers for potential ID damage, but does not
-include cell values. IDs are always compared as exact strings. A possible
-leading-zero loss is a review hint, not an automatic match or repair. Keys
-must be nonblank and unique in both UTF-8 files. The v0.1 implementation loads
-both files into memory and is intended for small and medium exports.
+include cell values. Key values are always compared as exact strings. A possible
+leading-zero loss is a review hint, not an automatic match or repair. This hint
+is only available for single-column keys; with a composite key the hint list
+is empty. Sheet Drift loads both files into memory and is intended for small
+and medium exports.
+
+### When one column isn't unique
+
+Repeat `--key` to identify a row by a combination of columns. For example, a
+[Shopify All states inventory export](https://help.shopify.com/en/manual/inventory-and-locations/setup/inventory-csv)
+has separate rows per location. If every SKU is populated and each SKU/location
+pair is unique in your exports:
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key SKU --key Location
+```
+
+Individual components may repeat, but every component must be nonblank and
+the full combination must be unique within each file. If your SKUs are blank
+or not unique per location, select other stable columns that uniquely identify
+each row.
 
 ## Why this problem
 
