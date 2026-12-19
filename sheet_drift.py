@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-def load(path, keys, delimiter):
+def load(path, keys, delimiter, watch_columns=()):
     with Path(path).open(encoding="utf-8-sig", newline="") as source:
         reader = csv.reader(source, delimiter=delimiter, strict=True)
         headers = next(reader, [])
@@ -16,6 +16,9 @@ def load(path, keys, delimiter):
         for key in keys:
             if key not in headers:
                 raise ValueError(f"{path}: key column {key!r} is missing")
+        for column in watch_columns:
+            if column not in headers:
+                raise ValueError(f"{path}: watched column {column!r} is missing")
         offsets = [headers.index(key) for key in keys]
         rows = {}
         line = reader.line_num + 1
@@ -31,23 +34,33 @@ def load(path, keys, delimiter):
     return headers, rows
 
 
-def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=","):
+def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=",", *, watch_columns=()):
     """Compare by one column name or a sequence of distinct column names."""
     keys = (key,) if isinstance(key, str) else tuple(key)
     if not keys or len(set(keys)) != len(keys):
         raise ValueError("specify one or more distinct key columns")
-    bh, before = load(before_path, keys, before_delimiter)
-    ah, after = load(after_path, keys, after_delimiter)
+    watched = set(watch_columns)
+    if watched.intersection(keys):
+        raise ValueError("watched columns must not be key columns")
+    bh, before = load(before_path, keys, before_delimiter, sorted(watched))
+    ah, after = load(after_path, keys, after_delimiter, sorted(watched))
     added = after.keys() - before.keys()
     removed = before.keys() - after.keys()
     shared = [h for h in bh if h not in keys and h in ah]
     changes = {h: 0 for h in shared}
     changed_rows = 0
+    watched_changes = []
     for value in before.keys() & after.keys():
         columns = [h for h in shared if before[value][1][h] != after[value][1][h]]
         changed_rows += bool(columns)
         for h in columns:
             changes[h] += 1
+            if h in watched:
+                watched_changes.append({
+                    "column": h,
+                    "before_line": before[value][0],
+                    "after_line": after[value][0],
+                })
 
     def numeric_groups(rows):
         groups = {}
@@ -64,7 +77,7 @@ def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=
                 left, right = bg[core][0], ag[core][0]
                 if len(left) > len(right) and right == core:
                     hints.append({"before_line": before[(left,)][0], "after_line": after[(right,)][0]})
-    return {
+    report = {
         "before_rows": len(before), "after_rows": len(after),
         "added_rows": len(added), "removed_rows": len(removed), "changed_rows": changed_rows,
         "added_columns": [h for h in ah if h not in bh],
@@ -72,6 +85,11 @@ def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=
         "changes_by_column": {h: n for h, n in changes.items() if n},
         "possible_leading_zero_loss": sorted(hints, key=lambda x: x["before_line"]),
     }
+    if watched:
+        report["watched_changes"] = sorted(
+            watched_changes, key=lambda x: (x["before_line"], x["column"])
+        )
+    return report
 
 
 def main():
@@ -80,12 +98,16 @@ def main():
     cli.add_argument("after")
     cli.add_argument("--key", required=True, action="append", metavar="COLUMN",
                      help="Stable row identifier column; repeat for a composite key")
+    cli.add_argument("--watch-column", action="append", default=[], metavar="COLUMN",
+                     help="Locate changes in a non-key column; repeat to watch more columns")
     cli.add_argument("--before-delimiter", choices=[",", ";", "tab"], default=",")
     cli.add_argument("--after-delimiter", choices=[",", ";", "tab"], default=",")
     args = cli.parse_args()
     delim = {",": ",", ";": ";", "tab": "\t"}
     try:
-        report = compare(args.before, args.after, args.key, delim[args.before_delimiter], delim[args.after_delimiter])
+        report = compare(args.before, args.after, args.key,
+                         delim[args.before_delimiter], delim[args.after_delimiter],
+                         watch_columns=args.watch_column)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2

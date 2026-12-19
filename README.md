@@ -47,3 +47,21 @@ Sheet Drift focuses on the before/after round-trip: what changed even when both
 files are structurally valid? Demand and willingness to pay are untested.
 
 The initial implementation was built and tested with AI assistance.
+
+
+### Find exactly where selected fields changed
+
+Repeat `--watch-column` to locate changes in important non-key fields. For
+example, in two CSV exports with the exact header `Barcodes`:
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key SKU --key Variant --watch-column Barcodes
+```
+
+The optional `watched_changes` list names each changed field and gives its
+1-based physical starting line in both files, including for multiline records.
+Entries are sorted by the original line, then column name. It lists only
+exactly matched rows and never includes cell values. Watched headers must exist
+with the exact spelling in both files; `Barcode` and `Barcodes` are different.
+The flag adds detail without filtering the overall counts. Without the flag,
+the report is unchanged.

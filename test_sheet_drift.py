@@ -98,5 +98,69 @@ class ExportTests(unittest.TestCase):
             self.run_diff(raw, "SKU\n00124\n", key=("SKU", "Location"))
 
 
+    def test_watch_column_cli_reports_only_requested_cells(self):
+        head = "SKU,Variant,Barcodes,Price\n"
+        self.before.write_text(head + "A1,Blue,000123,5\nA2,Blue,000222,8\n", encoding="utf-8")
+        self.after.write_text(head + "A2,Blue,000222,9\nA1,Blue,123,5\n", encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "SKU", "--key", "Variant"]
+        plain = json.loads(subprocess.check_output(cmd, text=True, encoding="utf-8"))
+        self.assertNotIn("watched_changes", plain)
+        out = subprocess.check_output(cmd + ["--watch-column", "Barcodes"], text=True, encoding="utf-8")
+        report = json.loads(out)
+        self.assertEqual(report.pop("watched_changes"), [
+            {"column": "Barcodes", "before_line": 2, "after_line": 3},
+        ])
+        self.assertEqual(report, plain)
+        self.assertEqual(report["changed_rows"], 2)
+        self.assertEqual(report["changes_by_column"], {"Barcodes": 1, "Price": 1})
+        for cell_value in ("A1", "Blue", "000123", "000222", "123"):
+            self.assertNotIn(cell_value, out)
+        both = json.loads(subprocess.check_output(
+            cmd + ["--watch-column", "Price", "--watch-column", "Barcodes"],
+            text=True, encoding="utf-8"))
+        self.assertEqual(both["watched_changes"], [
+            {"column": "Barcodes", "before_line": 2, "after_line": 3},
+            {"column": "Price", "before_line": 3, "after_line": 2},
+        ])
+
+    def test_watch_columns_report_multiline_start_and_ignore_unmatched_rows(self):
+        r = self.run_diff('id,z,a\nA,"one\ntwo",old\nB,b,c\n',
+                          'id,a,z\nC,c,b\n\nA,new,"three\nfour"\n',
+                          watch_columns=("z", "a", "z"))
+        self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]), (1, 1, 1))
+        self.assertEqual(r["watched_changes"], [
+            {"column": "a", "before_line": 2, "after_line": 4},
+            {"column": "z", "before_line": 2, "after_line": 4},
+        ])
+
+    def test_watch_column_requires_exact_header_on_both_sides(self):
+        for before, after in [("Barcodes", "Barcode"), ("Barcode", "Barcodes")]:
+            with self.subTest(before=before), self.assertRaisesRegex(
+                ValueError, "watched column 'Barcodes' is missing"
+            ):
+                self.run_diff(f"id,{before}\nA,x\n", f"id,{after}\nA,x\n",
+                              watch_columns=("Barcodes",))
+        with self.assertRaisesRegex(ValueError, "must not be key columns"):
+            self.run_diff("id\nA\n", "id\nA\n", watch_columns=("id",))
+        self.assertEqual(self.run_diff("id,Barcodes\nA,x\n", "id,Barcodes\nA,x\n",
+                                      watch_columns=("Barcodes",))["watched_changes"], [])
+
+    def test_watch_column_cyrillic_semicolon(self):
+        head = "Уникальный_идентификатор;Код_товара;Название_позиции\n"
+        report = self.run_diff(head + "314;000123;Көк дәптер\n",
+                               head + "314;123;Көк дәптер\n",
+                               key="Уникальный_идентификатор",
+                               before_delimiter=";", after_delimiter=";",
+                               watch_columns=("Код_товара",))
+        self.assertEqual((report["added_rows"], report["removed_rows"], report["changed_rows"]),
+                         (0, 0, 1))
+        self.assertEqual(report["watched_changes"], [
+            {"column": "Код_товара", "before_line": 2, "after_line": 2},
+        ])
+        for value in ("314", "000123", "123", "Көк дәптер"):
+            self.assertNotIn(value, json.dumps(report, ensure_ascii=False))
+
+
 if __name__ == "__main__":
     unittest.main()
