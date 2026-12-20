@@ -162,5 +162,46 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(value, json.dumps(report, ensure_ascii=False))
 
 
+    def test_column_order_cli_is_opt_in_and_does_not_change_row_counts(self):
+        self.before.write_text("sku,billing_code,shipping_code\nA1,B01,S02\n", encoding="utf-8")
+        self.after.write_text("sku,shipping_code,billing_code\nA1,S02,B01\n", encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "sku"]
+        baseline = json.loads(subprocess.check_output(cmd, text=True, encoding="utf-8"))
+        self.assertNotIn("column_order_changed", baseline)
+        output = subprocess.check_output(cmd + ["--check-column-order"], text=True, encoding="utf-8")
+        report = json.loads(output)
+        self.assertIs(report.pop("column_order_changed"), True)
+        self.assertEqual(report, baseline)
+        self.assertEqual(report["changed_rows"], 0)
+        for value in ("A1", "B01", "S02"):
+            self.assertNotIn(value, output)
+
+    def test_column_order_ignores_row_order(self):
+        report = self.run_diff("id,a,b\nX,1,2\nY,3,4\n",
+                               "id,a,b\nY,3,4\nX,1,2\n", check_column_order=True)
+        self.assertIs(report["column_order_changed"], False)
+        self.assertEqual(report["changed_rows"], 0)
+
+    def test_column_order_ignores_insertions_and_removals(self):
+        for before, after in [
+            ("id,a,b\nX,1,2\n", "id,a,inserted,b\nX,1,0,2\n"),
+            ("id,a,removed,b\nX,1,0,2\n", "id,a,b\nX,1,2\n"),
+        ]:
+            with self.subTest(before=before):
+                report = self.run_diff(before, after, check_column_order=True)
+                self.assertIs(report["column_order_changed"], False)
+                self.assertEqual(report["added_columns"], ["inserted"] if "inserted" in after else [])
+                self.assertEqual(report["removed_columns"], ["removed"] if "removed" in before else [])
+
+    def test_column_order_counts_keys_even_alongside_schema_changes(self):
+        report = self.run_diff("id,a,b,removed\nX,1,2,0\n",
+                               "a,added,id,b\n1,0,X,2\n", check_column_order=True)
+        self.assertIs(report["column_order_changed"], True)
+        self.assertEqual(report["added_columns"], ["added"])
+        self.assertEqual(report["removed_columns"], ["removed"])
+        self.assertEqual(report["changed_rows"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -34,7 +34,8 @@ def load(path, keys, delimiter, watch_columns=()):
     return headers, rows
 
 
-def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=",", *, watch_columns=()):
+def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=",", *,
+            watch_columns=(), check_column_order=False):
     """Compare by one column name or a sequence of distinct column names."""
     keys = (key,) if isinstance(key, str) else tuple(key)
     if not keys or len(set(keys)) != len(keys):
@@ -85,6 +86,12 @@ def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=
         "changes_by_column": {h: n for h, n in changes.items() if n},
         "possible_leading_zero_loss": sorted(hints, key=lambda x: x["before_line"]),
     }
+    if check_column_order:
+        common_headers = set(bh).intersection(ah)
+        report["column_order_changed"] = (
+            [h for h in bh if h in common_headers] !=
+            [h for h in ah if h in common_headers]
+        )
     if watched:
         report["watched_changes"] = sorted(
             watched_changes, key=lambda x: (x["before_line"], x["column"])
@@ -100,6 +107,8 @@ def main():
                      help="Stable row identifier column; repeat for a composite key")
     cli.add_argument("--watch-column", action="append", default=[], metavar="COLUMN",
                      help="Locate changes in a non-key column; repeat to watch more columns")
+    cli.add_argument("--check-column-order", action="store_true",
+                     help="Report changes to the relative order of shared column names")
     cli.add_argument("--before-delimiter", choices=[",", ";", "tab"], default=",")
     cli.add_argument("--after-delimiter", choices=[",", ";", "tab"], default=",")
     args = cli.parse_args()
@@ -107,7 +116,8 @@ def main():
     try:
         report = compare(args.before, args.after, args.key,
                          delim[args.before_delimiter], delim[args.after_delimiter],
-                         watch_columns=args.watch_column)
+                         watch_columns=args.watch_column,
+                         check_column_order=args.check_column_order)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2

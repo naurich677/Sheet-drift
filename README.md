@@ -65,3 +65,21 @@ exactly matched rows and never includes cell values. Watched headers must exist
 with the exact spelling in both files; `Barcode` and `Barcodes` are different.
 The flag adds detail without filtering the overall counts. Without the flag,
 the report is unchanged.
+
+### Check whether shared columns were reordered
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key sku --check-column-order
+```
+
+With this flag, `column_order_changed` is true only when column names present
+in both files appear in a different relative order, including key columns.
+Inserting or deleting a column alone is still reported via `added_columns` or
+`removed_columns`, not as a reorder. A pure column reorder does not change
+row counts or the exit status. Without the flag, the report is unchanged.
+
+This is useful before a position-sensitive import: [PostgreSQL COPY with
+HEADER MATCH](https://www.postgresql.org/docs/18/sql-copy.html) expects the
+header to match the target columns in order. Sheet Drift compares two files,
+not a database schema, and does not validate COPY compatibility. For example,
+it does not distinguish an unquoted empty field from a quoted empty string.
