@@ -23,6 +23,20 @@ is only available for single-column keys; with a composite key the hint list
 is empty. Sheet Drift loads both files into memory and is intended for small
 and medium exports.
 
+### Try a tab-separated example
+
+From the repository root, compare the two included synthetic TSV files:
+
+```sh
+python3 sheet_drift.py examples/before.tsv examples/after.tsv --key product-id --before-delimiter tab --after-delimiter tab --watch-column quantity
+```
+
+Expect one added row, one removed row, and one changed row. The report locates
+one `quantity` change from line 3 to line 2 and a possible leading-zero loss
+from line 2 to line 3. Lines count the header as line 1 in each file. The
+leading-zero hint does not match the added and removed rows or expose their
+values. These sample files are not a marketplace import template.
+
 ### When one column isn't unique
 
 Repeat `--key` to identify a row by a combination of columns. For example, a
