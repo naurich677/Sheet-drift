@@ -109,6 +109,8 @@ def main():
                      help="Locate changes in a non-key column; repeat to watch more columns")
     cli.add_argument("--check-column-order", action="store_true",
                      help="Report changes to the relative order of shared column names")
+    cli.add_argument("--exit-code", action="store_true",
+                     help="Return 1 if the report finds drift; still print the same JSON")
     cli.add_argument("--before-delimiter", choices=[",", ";", "tab"], default=",")
     cli.add_argument("--after-delimiter", choices=[",", ";", "tab"], default=",")
     args = cli.parse_args()
@@ -122,6 +124,11 @@ def main():
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, indent=2))
+    if args.exit_code and any(report.get(field) for field in (
+        "added_rows", "removed_rows", "changed_rows",
+        "added_columns", "removed_columns", "column_order_changed",
+    )):
+        return 1
     return 0
 
 

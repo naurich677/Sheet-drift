@@ -202,6 +202,44 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(report["removed_columns"], ["removed"])
         self.assertEqual(report["changed_rows"], 0)
 
+    def test_exit_code_cli_keeps_report_and_default_status(self):
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "id"]
+        cases = [
+            ("row order", "id,a\nX,1\nY,2\n", "id,a\nY,2\nX,1\n", [], 0),
+            ("cell", "id,a\nX,1\n", "id,a\nX,2\n", [], 1),
+            ("added row", "id,a\nX,1\n", "id,a\nX,1\nY,2\n", [], 1),
+            ("removed row", "id,a\nX,1\nY,2\n", "id,a\nX,1\n", [], 1),
+            ("added column", "id,a\nX,1\n", "id,a,b\nX,1,2\n", [], 1),
+            ("removed column", "id,a,b\nX,1,2\n", "id,a\nX,1\n", [], 1),
+            ("unchecked header order", "id,a\nX,1\n", "a,id\n1,X\n", [], 0),
+            ("checked header order", "id,a\nX,1\n", "a,id\n1,X\n",
+             ["--check-column-order"], 1),
+        ]
+        for label, before, after, flags, expected in cases:
+            with self.subTest(case=label):
+                self.before.write_text(before, encoding="utf-8")
+                self.after.write_text(after, encoding="utf-8")
+                baseline = subprocess.run(cmd + flags, capture_output=True)
+                flagged = subprocess.run(cmd + flags + ["--exit-code"], capture_output=True)
+                self.assertEqual(baseline.returncode, 0)
+                self.assertEqual(flagged.returncode, expected)
+                self.assertEqual(flagged.stdout, baseline.stdout)
+                self.assertEqual(flagged.stderr, b"")
+                self.assertIsInstance(json.loads(flagged.stdout), dict)
+
+    def test_exit_code_cli_rejects_duplicate_keys_without_json(self):
+        self.before.write_text("id,a\nX,1\n", encoding="utf-8")
+        self.after.write_text("id,a\nX,1\nX,2\n", encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "id"]
+        for flags in ([], ["--exit-code"]):
+            with self.subTest(flags=flags):
+                result = subprocess.run(cmd + flags, capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertIn(b"duplicate", result.stderr.lower())
+
 
 if __name__ == "__main__":
     unittest.main()
