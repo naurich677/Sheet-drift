@@ -37,6 +37,31 @@ from line 2 to line 3. Lines count the header as line 1 in each file. The
 leading-zero hint does not match the added and removed rows or expose their
 values. These sample files are not a marketplace import template.
 
+### Windows quick start (no Git needed)
+
+1. Install [Python for Windows](https://www.python.org/downloads/windows/) 3.10
+   or later. Open PowerShell and check that `py --version` reports a supported
+   version (see the [Python on Windows guide](https://docs.python.org/3/using/windows.html)).
+2. Download [the tested source ZIP](https://github.com/naurich677/Sheet-drift/archive/c61b15087b98f6673b83f768355eae6314bc540b.zip)
+   and extract it. This pinned snapshot includes the program and both demo files;
+   it does not require Git or additional Python packages.
+3. Open the extracted folder containing `sheet_drift.py` in File Explorer.
+   Type `powershell` in its address bar and press Enter to open PowerShell there.
+4. Run:
+
+   ```powershell
+   py .\sheet_drift.py .\examples\before.tsv .\examples\after.tsv --key product-id --before-delimiter tab --after-delimiter tab --watch-column quantity
+   ```
+
+The expected counts are `added_rows: 1`, `removed_rows: 1`, and
+`changed_rows: 1`. Review the quantity change (lines 3 to 2) and the possible
+lost leading zeros (lines 2 to 3) in the two sample files. The tool rejects
+duplicate or blank row keys rather than guessing which records match.
+The report leaves cell values out, but headers and file paths in errors may
+still be sensitive. This ZIP was tested with Python on Linux, including an
+extracted path with spaces and non-ASCII characters. The PowerShell steps
+are documented for Windows; they have not been run on a Windows machine.
+
 ### When one column isn't unique
 
 Repeat `--key` to identify a row by a combination of columns. For example, a
