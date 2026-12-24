@@ -162,6 +162,56 @@ class ExportTests(unittest.TestCase):
             self.assertNotIn(value, json.dumps(report, ensure_ascii=False))
 
 
+    def test_watch_cleared_literal_empty_multiline_and_reordered(self):
+        before = 'id,note,tag\nA,"private\ntext",old\nB,   ,keep\nC,old,\nD,,\nE,removed,old\n'
+        after = 'tag,id,note\nkeep,B,\n,F,\n,D,\n,A,\nnew,C,new\n'
+        opts = dict(watch_columns=("note",), watch_cleared=("tag", "note", "note"))
+        report = self.run_diff(before, after, **opts)
+        baseline = self.run_diff(before, after, watch_columns=("note",))
+        cleared = report.pop("watched_cleared")
+        self.assertEqual(cleared, [
+            {"column": "note", "before_line": 2, "after_line": 5},
+            {"column": "tag", "before_line": 2, "after_line": 5},
+            {"column": "note", "before_line": 4, "after_line": 2},
+        ])
+        self.assertNotIn("watched_cleared", baseline)
+        self.assertEqual(report, baseline)
+        self.assertEqual((report["added_rows"], report["removed_rows"], report["changed_rows"]), (1, 1, 3))
+        for value in ("private", "old", "removed", "keep"):
+            self.assertNotIn(value, json.dumps(cleared))
+
+    def test_watch_cleared_validates_headers_and_keys(self):
+        for before, after in [("id,note\nX,a\n", "id,other\nX,b\n"),
+                              ("id,other\nX,b\n", "id,note\nX,a\n")]:
+            with self.subTest(before=before), self.assertRaisesRegex(ValueError, "watched column 'note' is missing"):
+                self.run_diff(before, after, watch_cleared=("note",))
+        with self.assertRaisesRegex(ValueError, "must not be key columns"):
+            self.run_diff("id,note\nX,a\n", "id,note\nX,\n", watch_cleared=("id",))
+        self.assertEqual(self.run_diff("id,note\nX,\n", "id,note\nX, \n",
+                                      watch_cleared=("note",))["watched_cleared"], [])
+
+    def test_watch_cleared_cli_status_and_no_cell_values(self):
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "id", "--watch-cleared", "note"]
+        self.before.write_text("id,note\nPRIVATE-ID,SECRET-VALUE\n")
+        self.after.write_text('id,note\nPRIVATE-ID,""\n')
+        result = subprocess.run(cmd + ["--exit-code"], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(json.loads(result.stdout)["watched_cleared"],
+                         [{"column": "note", "before_line": 2, "after_line": 2}])
+        self.assertNotIn("PRIVATE-ID", result.stdout)
+        self.assertNotIn("SECRET-VALUE", result.stdout)
+        plain = subprocess.run(cmd, capture_output=True, text=True)
+        self.assertEqual(plain.returncode, 0)
+        self.assertEqual(plain.stdout, result.stdout)
+        self.after.write_text("id,note\nPRIVATE-ID,SECRET-VALUE\n")
+        unchanged = subprocess.run(cmd + ["--exit-code"], capture_output=True, text=True)
+        self.assertEqual(unchanged.returncode, 0)
+        self.assertEqual(json.loads(unchanged.stdout)["watched_cleared"], [])
+        invalid = subprocess.run(cmd + ["--watch-cleared", "absent", "--exit-code"], capture_output=True)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertEqual(invalid.stdout, b"")
+
     def test_column_order_cli_is_opt_in_and_does_not_change_row_counts(self):
         self.before.write_text("sku,billing_code,shipping_code\nA1,B01,S02\n", encoding="utf-8")
         self.after.write_text("sku,shipping_code,billing_code\nA1,S02,B01\n", encoding="utf-8")

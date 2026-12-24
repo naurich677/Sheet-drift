@@ -105,6 +105,31 @@ with the exact spelling in both files; `Barcode` and `Barcodes` are different.
 The flag adds detail without filtering the overall counts. Without the flag,
 the report is unchanged.
 
+### Find fields that became empty
+
+A cleared field can matter even if other changes are expected. For instance,
+[Shopify documents](https://help.shopify.com/en/manual/products/import-export/import-products#considerations-for-overwriting-your-product-details-using-an-import-csv-file)
+different handling of a blank optional field and an omitted column when
+overwriting products. Compare the exports before importing; do not assume
+the same behavior for every importer.
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key sku --watch-cleared Vendor
+```
+
+Repeat `--watch-cleared` for other non-key columns. The optional
+`watched_cleared` list reports a field only when an exact key match changes
+a literal nonempty string to an empty string, including whitespace-only
+strings becoming empty. A quoted empty field and an unquoted empty field
+both parse as empty. Added or removed rows, already-empty cells, and
+nonempty-to-nonempty edits are not listed. The exact header must be present
+on both sides. Entries give the header and physical starting line in each
+file, sorted by the original line and then column; no cell values or keys.
+It can be combined with `--watch-column` and `--exit-code` without changing
+their behavior or the overall drift counts. Without `--watch-cleared`,
+the new field is absent. This detects differences, not how an importer
+will process them.
+
 ### Check whether shared columns were reordered
 
 ```sh
