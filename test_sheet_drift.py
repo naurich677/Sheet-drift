@@ -134,6 +134,27 @@ class ExportTests(unittest.TestCase):
             {"column": "z", "before_line": 2, "after_line": 4},
         ])
 
+    def test_supplier_code_example_cli(self):
+        root = Path(__file__).resolve().parent
+        p = subprocess.run([
+            sys.executable, str(root / "sheet_drift.py"),
+            str(root / "examples/supplier-before.csv"),
+            str(root / "examples/supplier-after.csv"),
+            "--key", "record_ref", "--watch-column", "supplier_code", "--exit-code",
+        ], capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(p.stderr, "")
+        r = json.loads(p.stdout)
+        self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]), (0, 0, 2))
+        self.assertEqual(r["changes_by_column"], {"supplier_code": 2})
+        self.assertEqual(r["watched_changes"], [
+            {"column": "supplier_code", "before_line": 2, "after_line": 3},
+            {"column": "supplier_code", "before_line": 3, "after_line": 2},
+        ])
+        self.assertEqual(r["possible_leading_zero_loss"], [])
+        for cell in ("ITEM-A", "ITEM-B", "1234567890123456", "1234567890123450", "123E5", "12300000"):
+            self.assertNotIn(cell, p.stdout)
+
     def test_watch_column_requires_exact_header_on_both_sides(self):
         for before, after in [("Barcodes", "Barcode"), ("Barcode", "Barcodes")]:
             with self.subTest(before=before), self.assertRaisesRegex(

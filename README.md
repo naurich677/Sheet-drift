@@ -105,6 +105,33 @@ with the exact spelling in both files; `Barcode` and `Barcodes` are different.
 The flag adds detail without filtering the overall counts. Without the flag,
 the report is unchanged.
 
+### Check supplier codes after a spreadsheet round trip
+
+Some spreadsheet settings treat a long numeric-looking code or a code with
+an embedded E as a number. [Microsoft's conversion settings](https://support.microsoft.com/en-us/excel/data-import-and-analysis-options-in-excel)
+describe these risks and how to turn them off. For identity-like fields,
+[import them as text](https://support.microsoft.com/en-gb/excel/keeping-leading-zeros-and-large-numbers)
+rather than relying on display formatting.
+
+Use a separate stable record reference as the key, and watch the supplier
+code instead of using the potentially damaged code as the key:
+
+```sh
+python3 sheet_drift.py examples/supplier-before.csv examples/supplier-after.csv --key record_ref --watch-column supplier_code --exit-code
+```
+
+These invented fixtures illustrate a 16-digit code losing its last digit's
+precision and a code resembling scientific notation changing to its numeric
+form. They are not actual Excel exports or a supplier's import template.
+The two records also swap order.
+
+Expect two changed rows, zero added or removed rows, and exit status 1.
+The `watched_changes` list locates `supplier_code` changes at before/after
+lines 2/3 and 3/2. Neither the original values nor their replacements are
+included in the report. `possible_leading_zero_loss` is empty: these are
+non-key value differences, not leading-zero hints. Sheet Drift does not
+diagnose the cause, reconstruct lost digits, or repair either file.
+
 ### Find fields that became empty
 
 A cleared field can matter even if other changes are expected. For instance,
