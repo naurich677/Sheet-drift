@@ -299,6 +299,62 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(flagged.stderr, b"")
                 self.assertIsInstance(json.loads(flagged.stdout), dict)
 
+    def test_show_row_lines_cli_multiline_and_reordered(self):
+        self.before.write_text('id,note\nMISS-OLD,"first\nsecond"\nCOMMON-A,a\nCOMMON-B,b\n')
+        self.after.write_text('id,note\nCOMMON-B,b\nCOMMON-A,a\nMISS-NEW,secret\n')
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "id"]
+        baseline = subprocess.run(cmd, capture_output=True, check=True)
+        self.assertNotIn("added_after_lines", json.loads(baseline.stdout))
+        self.assertNotIn("removed_before_lines", json.loads(baseline.stdout))
+        flagged = subprocess.run(cmd + ["--show-row-lines"], capture_output=True, check=True)
+        with_exit = subprocess.run(cmd + ["--show-row-lines", "--exit-code"], capture_output=True)
+        self.assertEqual(with_exit.returncode, 1)
+        self.assertEqual(with_exit.stdout, flagged.stdout)
+        self.assertEqual(with_exit.stderr, b"")
+        self.assertEqual(flagged.stderr, b"")
+        report = json.loads(flagged.stdout)
+        self.assertEqual(report.pop("added_after_lines"), [4])
+        self.assertEqual(report.pop("removed_before_lines"), [2])
+        self.assertEqual(report, json.loads(baseline.stdout))
+        self.assertEqual((report["added_rows"], report["removed_rows"], report["changed_rows"]), (1, 1, 0))
+        for value in (b"MISS-OLD", b"MISS-NEW", b"COMMON-A", b"COMMON-B", b"secret", b"first", b"second"):
+            self.assertNotIn(value, flagged.stdout)
+
+    def test_show_row_lines_sorts_and_counts_blank_physical_lines(self):
+        before = 'id,note\nZ,old\n\nA,old\nKEEP,same\n'
+        after = 'id,note\nQ,new\n\nKEEP,same\nB,"multi\nline"\n'
+        r = self.run_diff(before, after, show_row_lines=True)
+        self.assertEqual(r["added_after_lines"], [2, 5])
+        self.assertEqual(r["removed_before_lines"], [2, 4])
+        self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]), (2, 2, 0))
+
+    def test_show_row_lines_empty_and_composite(self):
+        header = "sku,location,note\n"
+        before = header + "001,North,old\n001,South,same\n"
+        after = header + "001,South,same\n001,East,new\n"
+        r = self.run_diff(before, after, key=("sku", "location"), show_row_lines=True)
+        self.assertEqual(r["added_after_lines"], [3])
+        self.assertEqual(r["removed_before_lines"], [2])
+        for before, after in [(header, header),
+                              (header + "A,North,x\nB,South,y\n", header + "B,South,y\nA,North,x\n")]:
+            with self.subTest(before=before):
+                r = self.run_diff(before, after, key=("sku", "location"), show_row_lines=True)
+                self.assertEqual(r["added_after_lines"], [])
+                self.assertEqual(r["removed_before_lines"], [])
+                self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]), (0, 0, 0))
+
+    def test_show_row_lines_keeps_hints_and_selected_column_details(self):
+        before = "id,note\n001,old\nX,old\n"
+        after = "id,note\n1,old\nX,\n"
+        opts = dict(watch_columns=("note",), watch_cleared=("note",), check_column_order=True)
+        baseline = self.run_diff(before, after, **opts)
+        r = self.run_diff(before, after, show_row_lines=True, **opts)
+        self.assertEqual(r.pop("added_after_lines"), [2])
+        self.assertEqual(r.pop("removed_before_lines"), [2])
+        self.assertEqual(r, baseline)
+        self.assertEqual(r["possible_leading_zero_loss"], [{"before_line": 2, "after_line": 2}])
+
     def test_exit_code_cli_rejects_duplicate_keys_without_json(self):
         self.before.write_text("id,a\nX,1\n", encoding="utf-8")
         self.after.write_text("id,a\nX,1\nX,2\n", encoding="utf-8")

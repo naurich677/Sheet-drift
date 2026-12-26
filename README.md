@@ -132,6 +132,30 @@ included in the report. `possible_leading_zero_loss` is empty: these are
 non-key value differences, not leading-zero hints. Sheet Drift does not
 diagnose the cause, reconstruct lost digits, or repair either file.
 
+### Locate added and removed rows without exposing their values
+
+An omitted row may matter before an import. For example, [Google Merchant
+Center describes removing products from a file-based data source](https://support.google.com/merchants/answer/14968709?hl=en).
+To locate unmatched records for review, while keeping row identifiers and
+cell values out of the report:
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key sku --show-row-lines --exit-code
+```
+
+With `--show-row-lines`, `added_after_lines` contains the physical starting
+line numbers in the after file of keys absent from the before file, and
+`removed_before_lines` lists the corresponding unmatched starting lines in
+the before file. Each list is sorted in ascending order and is present even
+when empty. The header starts at line 1; quoted multiline records use their
+first physical line, and blank lines still count. Composite keys work too.
+
+A difference in the key can therefore produce both an added and a removed
+row; the lists do not infer a match or establish that a real importer will
+delete or create anything. Large differences produce large lists. Without
+the flag, both fields are absent. Counts, leading-zero hints, and exit-status
+behavior remain unchanged.
+
 ### Find fields that became empty
 
 A cleared field can matter even if other changes are expected. For instance,
