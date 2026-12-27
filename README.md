@@ -42,21 +42,36 @@ values. These sample files are not a marketplace import template.
 1. Install [Python for Windows](https://www.python.org/downloads/windows/) 3.10
    or later. Open PowerShell and check that `py --version` reports a supported
    version (see the [Python on Windows guide](https://docs.python.org/3/using/windows.html)).
-2. Download [the tested source ZIP](https://github.com/naurich677/Sheet-drift/archive/c61b15087b98f6673b83f768355eae6314bc540b.zip)
-   and extract it. This pinned snapshot includes the program and both demo files;
-   it does not require Git or additional Python packages.
+2. Download [the tested December 26, 2026 source ZIP](https://github.com/naurich677/Sheet-drift/archive/6d90d5b3700aa1bc745eb4e26a627aaf771d0ca8.zip)
+   and extract it. This pinned snapshot includes the program, tests, and both
+   pairs of demo files; it requires neither Git nor additional Python packages.
+   Older snapshots may not support `--watch-cleared` or `--show-row-lines`;
+   use this ZIP for the examples below.
 3. Open the extracted folder containing `sheet_drift.py` in File Explorer.
    Type `powershell` in its address bar and press Enter to open PowerShell there.
 4. Run:
 
    ```powershell
-   py .\sheet_drift.py .\examples\before.tsv .\examples\after.tsv --key product-id --before-delimiter tab --after-delimiter tab --watch-column quantity
+   py .\sheet_drift.py .\examples\before.tsv .\examples\after.tsv --key product-id --before-delimiter tab --after-delimiter tab --watch-column quantity --show-row-lines
    ```
 
 The expected counts are `added_rows: 1`, `removed_rows: 1`, and
 `changed_rows: 1`. Review the quantity change (lines 3 to 2) and the possible
-lost leading zeros (lines 2 to 3) in the two sample files. The tool rejects
-duplicate or blank row keys rather than guessing which records match.
+lost leading zeros (lines 2 to 3) in the two sample files.
+The optional lists `added_after_lines: [3]` and `removed_before_lines: [2]`
+locate unmatched records in the after and before files respectively. They
+are not a proposed match or repair.
+
+To try the supplier-code example from this same extracted folder:
+
+```powershell
+py .\sheet_drift.py .\examples\supplier-before.csv .\examples\supplier-after.csv --key record_ref --watch-column supplier_code --exit-code
+$LASTEXITCODE
+```
+
+Expect two changed rows, no added or removed rows, and exit status 1.
+The tool rejects duplicate or blank row keys rather than guessing which
+records match.
 The report leaves cell values out, but headers and file paths in errors may
 still be sensitive. This ZIP was tested with Python on Linux, including an
 extracted path with spaces and non-ASCII characters. The PowerShell steps
