@@ -367,6 +367,110 @@ class ExportTests(unittest.TestCase):
                 self.assertEqual(result.stdout, b"")
                 self.assertIn(b"duplicate", result.stderr.lower())
 
+    def policy_cli(self, before, after, flags=(), keys=("id",)):
+        self.before.write_text(before, encoding="utf-8")
+        self.after.write_text(after, encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after)]
+        for key in keys:
+            cmd.extend(["--key", key])
+        return subprocess.run(cmd + list(flags), capture_output=True, text=True, encoding="utf-8")
+
+    def test_allowed_changes_keep_full_report(self):
+        before = "record_ref,qty_new,qty_snapshot,supplier_code\nITEM-A,4,4,00123\nITEM-B,7,7,00555\n"
+        after = "record_ref,qty_new,qty_snapshot,supplier_code\nITEM-B,8,7,00555\nITEM-A,6,4,00123\n"
+        flags = ("--exit-code", "--watch-column", "qty_new", "--show-row-lines")
+        strict = self.policy_cli(before, after, flags, keys=("record_ref",))
+        allowed = self.policy_cli(before, after, flags + ("--allow-change", "qty_new"), keys=("record_ref",))
+        self.assertEqual((strict.returncode, allowed.returncode), (1, 0))
+        self.assertEqual(strict.stdout, allowed.stdout)
+        self.assertEqual(allowed.stderr, "")
+        report = json.loads(allowed.stdout)
+        self.assertEqual(report["changed_rows"], 2)
+        self.assertEqual(report["changes_by_column"], {"qty_new": 2})
+        self.assertEqual(report["watched_changes"], [
+            {"column": "qty_new", "before_line": 2, "after_line": 3},
+            {"column": "qty_new", "before_line": 3, "after_line": 2},
+        ])
+        for value in ("ITEM-A", "ITEM-B", "00123", "00555"):
+            self.assertNotIn(value, allowed.stdout)
+        for changed in (after.replace("8,7,00555", "8,8,00555"),
+                        after.replace("00123", "123")):
+            with self.subTest(changed=changed):
+                p = self.policy_cli(before, changed, flags + ("--allow-change", "qty_new"),
+                                    keys=("record_ref",))
+                self.assertEqual(p.returncode, 1)
+                self.assertEqual(p.stderr, "")
+
+    def test_allow_change_never_permits_structural_drift(self):
+        before = "id,a,b\n001,old,same\nKEEP,old,same\n"
+        cases = [
+            ("key", before.replace("001", "1"), ()),
+            ("added row", before + "NEW,new,same\n", ()),
+            ("removed row", "id,a,b\n001,old,same\n", ()),
+            ("added column", "id,a,b,c\n001,new,same,x\nKEEP,old,same,x\n", ()),
+            ("removed column", "id,a\n001,new\nKEEP,old\n", ()),
+            ("ordered columns", "id,b,a\n001,same,new\nKEEP,same,old\n", ("--check-column-order",)),
+        ]
+        for label, after, extra in cases:
+            with self.subTest(label=label):
+                flags = ("--exit-code", "--show-row-lines") + extra
+                strict = self.policy_cli(before, after, flags)
+                allowed = self.policy_cli(before, after, flags + ("--allow-change", "a"))
+                self.assertEqual((strict.returncode, allowed.returncode), (1, 1))
+                self.assertEqual(strict.stdout, allowed.stdout)
+        unchecked = self.policy_cli(before, cases[-1][1], ("--exit-code", "--allow-change", "a"))
+        self.assertEqual(unchecked.returncode, 0)
+
+    def test_allow_change_requires_exact_shared_non_key_header_and_exit_code(self):
+        before = "id,a,b\nPRIVATE-ID,secret,same\n"
+        cases = [
+            (before, before, ("--allow-change", "a")),
+            (before, before, ("--exit-code", "--allow-change", "A")),
+            (before, before, ("--exit-code", "--allow-change", "id")),
+            (before, "id,b\nPRIVATE-ID,same\n", ("--exit-code", "--allow-change", "a")),
+            ("id,b\nPRIVATE-ID,same\n", before, ("--exit-code", "--allow-change", "a")),
+        ]
+        for left, right, flags in cases:
+            with self.subTest(flags=flags, left=left, right=right):
+                result = self.policy_cli(left, right, flags)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, "")
+                self.assertNotIn("PRIVATE-ID", result.stderr)
+                self.assertNotIn("secret", result.stderr)
+        composite = self.policy_cli(before, before, ("--exit-code", "--allow-change", "a"),
+                                   keys=("id", "a"))
+        self.assertEqual(composite.returncode, 2)
+
+    def test_allow_change_repeatable_and_no_drift(self):
+        before = "id,a,b\nX,old,old\n"
+        after = "id,a,b\nX,new,new\n"
+        flags = ("--exit-code", "--allow-change", "a", "--allow-change", "b", "--allow-change", "a")
+        for right, count in ((before, 0), (after, 1)):
+            with self.subTest(right=right):
+                p = self.policy_cli(before, right, flags)
+                self.assertEqual(p.returncode, 0)
+                self.assertEqual(json.loads(p.stdout)["changed_rows"], count)
+
+    def test_allow_change_preserves_cleared_zero_warning(self):
+        header = "SKU,Location,On hand (current),On hand (new)\n"
+        before = header + "00123,North,6,0\n00123,South,8,\n"
+        after = header + "00123,South,8,\n00123,North,6,\n"
+        flags = ("--exit-code", "--watch-cleared", "On hand (new)", "--watch-column", "On hand (new)")
+        strict = self.policy_cli(before, after, flags, keys=("SKU", "Location"))
+        allowed = self.policy_cli(before, after, flags + ("--allow-change", "On hand (new)"),
+                                  keys=("SKU", "Location"))
+        self.assertEqual((strict.returncode, allowed.returncode), (1, 0))
+        self.assertEqual(strict.stdout, allowed.stdout)
+        report = json.loads(allowed.stdout)
+        self.assertEqual((report["added_rows"], report["removed_rows"], report["changed_rows"]), (0, 0, 1))
+        self.assertEqual(report["watched_cleared"], [
+            {"column": "On hand (new)", "before_line": 2, "after_line": 3},
+        ])
+        self.assertEqual(report["watched_changes"], report["watched_cleared"])
+        for value in ("00123", "North", "South"):
+            self.assertNotIn(value, allowed.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

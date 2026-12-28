@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 
-def load(path, keys, delimiter, watch_columns=()):
+def load(path, keys, delimiter, watch_columns=(), *, allowed_columns=()):
     with Path(path).open(encoding="utf-8-sig", newline="") as source:
         reader = csv.reader(source, delimiter=delimiter, strict=True)
         headers = next(reader, [])
@@ -19,6 +19,9 @@ def load(path, keys, delimiter, watch_columns=()):
         for column in watch_columns:
             if column not in headers:
                 raise ValueError(f"{path}: watched column {column!r} is missing")
+        for column in allowed_columns:
+            if column not in headers:
+                raise ValueError(f"{path}: allowed column {column!r} is missing")
         offsets = [headers.index(key) for key in keys]
         rows = {}
         line = reader.line_num + 1
@@ -35,7 +38,8 @@ def load(path, keys, delimiter, watch_columns=()):
 
 
 def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=",", *,
-            watch_columns=(), check_column_order=False, watch_cleared=(), show_row_lines=False):
+            watch_columns=(), check_column_order=False, watch_cleared=(), show_row_lines=False,
+            allowed_columns=()):
     """Compare by one column name or a sequence of distinct column names."""
     keys = (key,) if isinstance(key, str) else tuple(key)
     if not keys or len(set(keys)) != len(keys):
@@ -45,8 +49,11 @@ def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=
     selected = watched | cleared
     if selected.intersection(keys):
         raise ValueError("watched columns must not be key columns")
-    bh, before = load(before_path, keys, before_delimiter, sorted(selected))
-    ah, after = load(after_path, keys, after_delimiter, sorted(selected))
+    allowed = sorted(set(allowed_columns))
+    if set(allowed).intersection(keys):
+        raise ValueError("allowed columns must not be key columns")
+    bh, before = load(before_path, keys, before_delimiter, sorted(selected), allowed_columns=allowed)
+    ah, after = load(after_path, keys, after_delimiter, sorted(selected), allowed_columns=allowed)
     added = after.keys() - before.keys()
     removed = before.keys() - after.keys()
     shared = [h for h in bh if h not in keys and h in ah]
@@ -132,25 +139,32 @@ def main():
                      help="Report changes to the relative order of shared column names")
     cli.add_argument("--exit-code", action="store_true",
                      help="Return 1 if the report finds drift; still print the same JSON")
+    cli.add_argument("--allow-change", action="append", default=[], metavar="COLUMN",
+                     help="Permit cell changes in this non-key column for --exit-code only; repeat as needed")
     cli.add_argument("--before-delimiter", choices=[",", ";", "tab"], default=",")
     cli.add_argument("--after-delimiter", choices=[",", ";", "tab"], default=",")
     args = cli.parse_args()
+    if args.allow_change and not args.exit_code:
+        cli.error("--allow-change requires --exit-code")
     delim = {",": ",", ";": ";", "tab": "\t"}
     try:
         report = compare(args.before, args.after, args.key,
                          delim[args.before_delimiter], delim[args.after_delimiter],
                          watch_columns=args.watch_column, watch_cleared=args.watch_cleared,
                          check_column_order=args.check_column_order,
-                         show_row_lines=args.show_row_lines)
+                         show_row_lines=args.show_row_lines, allowed_columns=args.allow_change)
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if args.exit_code and any(report.get(field) for field in (
-        "added_rows", "removed_rows", "changed_rows",
-        "added_columns", "removed_columns", "column_order_changed",
-    )):
-        return 1
+    if args.exit_code:
+        structural_drift = any(report.get(field) for field in (
+            "added_rows", "removed_rows", "added_columns", "removed_columns",
+            "column_order_changed",
+        ))
+        unexpected_changes = set(report["changes_by_column"]) - set(args.allow_change)
+        if structural_drift or unexpected_changes:
+            return 1
     return 0
 
 

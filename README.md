@@ -229,3 +229,33 @@ returns `2` and prints an error instead of a JSON report. Without
 
 Use this as a signal to stop and review the report before importing, not as
 a guarantee that an import will succeed.
+
+### Allow intentional changes in specific columns
+
+When editing inventory quantities, you may want to stop a script if any
+other column changes. For example, [Shopify's All states inventory CSV](https://help.shopify.com/en/manual/inventory-and-locations/setup/inventory-csv)
+uses a new quantity and a separate snapshot of the previous quantity. If the
+SKU/location pair uniquely identifies each row in both exports:
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key SKU --key Location --exit-code --allow-change "On hand (new)" --watch-cleared "On hand (new)"
+```
+
+Repeat `--allow-change` for additional intended non-key columns. It requires
+`--exit-code`; every allowed name must exist exactly in both files and must
+not be a key column, or the command returns 2. Status 0 means no differences
+outside the allowed columns and no added or removed rows or columns, or
+shared-column order drift when explicitly checked. Status 1 means there is
+such a difference. All JSON counts and details are still printed, including
+changes within allowed columns. Existing flags and default behavior remain
+unchanged when no allowance is given.
+
+An allowance does **not** validate the values in that column. For example,
+Shopify accepts a numeric zero as a proposed update, whereas an empty new
+quantity means not to update it. An accidental clear can return status 0
+under the column-only policy; inspect the full report, including
+`watched_cleared`. Once intended edits are finalized, compare the approved
+proposal to the final import copy **without** an allowance to check for
+further changes. This is a local file comparison, not an inventory validator
+or a guarantee of safe import. The December 26 pinned Windows example ZIP
+above predates this option; use a current checkout for the new flag.
