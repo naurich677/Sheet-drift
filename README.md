@@ -19,8 +19,8 @@ Files are read locally and never modified. The JSON report includes counts,
 column names, and physical line numbers for potential ID damage, but does not
 include cell values. Key values are always compared as exact strings. A possible
 leading-zero loss is a review hint, not an automatic match or repair. This hint
-is only available for single-column keys; with a composite key the hint list
-is empty. Sheet Drift loads both files into memory and is intended for small
+is automatic for single-column keys; for a composite key it is disabled
+unless you explicitly select one component with `--hint-leading-zero-key`. Sheet Drift loads both files into memory and is intended for small
 and medium exports.
 
 ### Try a tab-separated example
@@ -92,6 +92,49 @@ Individual components may repeat, but every component must be nonblank and
 the full combination must be unique within each file. If your SKUs are blank
 or not unique per location, select other stable columns that uniquely identify
 each row.
+
+### Review possible leading-zero loss in a composite key
+
+[Excel can remove leading zeros from numeric-looking codes](https://support.microsoft.com/en-gb/excel/keeping-leading-zeros-and-large-numbers).
+[The same SKU can appear at multiple inventory locations](https://help.shopify.com/en/manual/products/details/sku).
+If your original and returned files use a unique SKU/location pair, select
+the SKU component explicitly:
+
+```sh
+python3 sheet_drift.py before.csv after.csv --key SKU --key Location --hint-leading-zero-key SKU --show-row-lines --exit-code
+```
+
+For example, these **synthetic** shortened CSVs illustrate lost zeros and a row
+reorder (not a complete marketplace import format):
+
+Before:
+```csv
+SKU,Location,Proposed
+00123,North,6
+00123,South,8
+```
+After:
+```csv
+SKU,Location,Proposed
+123,South,8
+123,North,6
+```
+
+The report still counts two added and two removed rows, no changed rows,
+and exit status 1. Its existing `possible_leading_zero_loss` list suggests
+reviewing before/after lines 2/3 and 3/2. With no flag this list is empty for
+composite keys. The flag accepts exactly one existing composite key column,
+once; using it for a single key or a non-key column is an error (status 2).
+
+Only unmatched records are considered. Every other key component must
+match exactly. The selected component must consist of ASCII digits, and the
+after value must equal the before value with all leading zeros removed
+(e.g. `000` becomes `0`). Within each such group there must be exactly one
+unmatched record on each side; ambiguous groups yield no hint. This is a
+review suggestion, not a match, repair, diagnosis, or import validation.
+Neither key values nor cell contents are included, and exit policies and
+other report fields are unchanged. The December 26 pinned Windows ZIP
+predates this flag; use a current checkout.
 
 ## Why this problem
 

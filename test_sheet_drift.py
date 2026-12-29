@@ -471,6 +471,93 @@ class ExportTests(unittest.TestCase):
         for value in ("00123", "North", "South"):
             self.assertNotIn(value, allowed.stdout)
 
+    def test_composite_zero_hint_is_opt_in_and_only_adds_hints(self):
+        before = "SKU,Location,Proposed\n00123,North,6\n00123,South,8\n"
+        after = "SKU,Location,Proposed\n123,South,8\n123,North,6\n"
+        flags = ("--exit-code", "--show-row-lines", "--allow-change", "Proposed")
+        keys = ("SKU", "Location")
+        plain = self.policy_cli(before, after, flags, keys=keys)
+        result = self.policy_cli(before, after, flags + ("--hint-leading-zero-key", "SKU"), keys=keys)
+        self.assertEqual((plain.returncode, result.returncode), (1, 1))
+        self.assertEqual(result.stderr, "")
+        baseline, report = json.loads(plain.stdout), json.loads(result.stdout)
+        self.assertEqual(baseline["possible_leading_zero_loss"], [])
+        self.assertEqual(report["possible_leading_zero_loss"], [
+            {"before_line": 2, "after_line": 3},
+            {"before_line": 3, "after_line": 2},
+        ])
+        self.assertEqual((report["added_rows"], report["removed_rows"], report["changed_rows"]), (2, 2, 0))
+        report["possible_leading_zero_loss"] = []
+        self.assertEqual(report, baseline)
+        for value in ("00123", "123", "North", "South"):
+            self.assertNotIn(value, result.stdout)
+
+    def test_composite_zero_hint_respects_every_other_part_and_multiline(self):
+        before = 'Location,SKU,Zone,Note\nNorth,000,Z,"long\ntext"\nSouth,00123,Z,row\nEast,00123,Q,row\n'
+        after = 'Zone,Note,SKU,Location\nZ,row,123,South\nZ,row,0,North\nR,row,123,East\n'
+        r = self.run_diff(before, after, key=("Location", "SKU", "Zone"),
+                          hint_leading_zero_key="SKU", show_row_lines=True)
+        self.assertEqual(r["possible_leading_zero_loss"], [
+            {"before_line": 2, "after_line": 3},
+            {"before_line": 4, "after_line": 2},
+        ])
+        self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]), (3, 3, 0))
+        self.assertEqual(r["removed_before_lines"], [2, 4, 5])
+
+    def test_composite_zero_hint_suppresses_ambiguous_and_non_ascii_groups(self):
+        head = "SKU,Location\n"
+        cases = [
+            ("00123,N\n0123,N\n", "123,N\n"),
+            ("00123,N\n", "123,N\n0123,N\n"),
+            ("00123,N\n", "123,S\n"),
+            ("00123,N\n", "0123,N\n"),
+            ("+00123,N\n", "123,N\n"),
+            ("００１２３,N\n", "123,N\n"),
+            ("00123,N\n", "１２３,N\n"),
+            ("00123,N\n", "00123,N\n"),
+            ("123,N\n", "00123,N\n"),
+            ("00123,N\n123,N\n", "123,N\n"),
+        ]
+        for left, right in cases:
+            with self.subTest(left=left, right=right):
+                report = self.run_diff(head + left, head + right, key=("SKU", "Location"),
+                                       hint_leading_zero_key="SKU")
+                self.assertEqual(report["possible_leading_zero_loss"], [])
+
+    def test_composite_zero_hint_requires_one_exact_component(self):
+        before = "SKU,Location,Note\n00123,N,private\n"
+        cases = [
+            (("SKU", "Location"), ("--hint-leading-zero-key", "Note")),
+            (("SKU", "Location"), ("--hint-leading-zero-key", "sku")),
+            (("SKU", "Location"), ("--hint-leading-zero-key", "SKU", "--hint-leading-zero-key", "SKU")),
+            (("SKU", "Location"), ("--hint-leading-zero-key", "SKU", "--hint-leading-zero-key", "Location")),
+            (("SKU",), ("--hint-leading-zero-key", "SKU")),
+        ]
+        for keys, flags in cases:
+            with self.subTest(keys=keys, flags=flags):
+                p = self.policy_cli(before, before, flags, keys=keys)
+                self.assertEqual(p.returncode, 2)
+                self.assertEqual(p.stdout, "")
+                self.assertIn("--hint-leading-zero-key", p.stderr)
+                self.assertNotIn("private", p.stderr)
+                self.assertNotIn("00123", p.stderr)
+        with self.assertRaisesRegex(ValueError, "component of a composite key"):
+            self.run_diff(before, before, key=("SKU", "Location"), hint_leading_zero_key="Note")
+
+    def test_composite_zero_hint_empty_and_shared_watch_details(self):
+        before = "SKU,Location,Note\n00123,N,secret\nKEEP,S,old\n"
+        after = "SKU,Location,Note\n123,N,secret\nKEEP,S,\n"
+        report = self.run_diff(before, after, key=("SKU", "Location"),
+                               hint_leading_zero_key="SKU", watch_columns=("Note",),
+                               watch_cleared=("Note",), allowed_columns=("Note",))
+        self.assertEqual(report["possible_leading_zero_loss"], [{"before_line": 2, "after_line": 2}])
+        self.assertEqual(report["watched_changes"], [{"column": "Note", "before_line": 3, "after_line": 3}])
+        self.assertEqual(report["watched_changes"], report["watched_cleared"])
+        self.assertEqual(report["changed_rows"], 1)
+        empty = self.run_diff("SKU,Location\n", "SKU,Location\n",
+                              key=("SKU", "Location"), hint_leading_zero_key="Location")
+        self.assertEqual(empty["possible_leading_zero_loss"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -39,11 +39,17 @@ def load(path, keys, delimiter, watch_columns=(), *, allowed_columns=()):
 
 def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=",", *,
             watch_columns=(), check_column_order=False, watch_cleared=(), show_row_lines=False,
-            allowed_columns=()):
+            allowed_columns=(), hint_leading_zero_key=None):
     """Compare by one column name or a sequence of distinct column names."""
     keys = (key,) if isinstance(key, str) else tuple(key)
     if not keys or len(set(keys)) != len(keys):
         raise ValueError("specify one or more distinct key columns")
+    if hint_leading_zero_key is not None:
+        if len(keys) < 2 or hint_leading_zero_key not in keys:
+            raise ValueError("--hint-leading-zero-key requires one component of a composite key")
+        hint_offset = keys.index(hint_leading_zero_key)
+    else:
+        hint_offset = 0 if len(keys) == 1 else None
     watched = set(watch_columns)
     cleared = set(watch_cleared)
     selected = watched | cleared
@@ -80,21 +86,24 @@ def compare(before_path, after_path, key, before_delimiter=",", after_delimiter=
                     "after_line": after[value][0],
                 })
 
-    def numeric_groups(rows):
+    def numeric_groups(rows, offset):
         groups = {}
-        for (value,) in rows:
+        for identity in rows:
+            value = identity[offset]
             if re.fullmatch(r"[0-9]+", value):
-                groups.setdefault(value.lstrip("0") or "0", []).append(value)
+                core = value.lstrip("0") or "0"
+                group = identity[:offset] + (core,) + identity[offset + 1:]
+                groups.setdefault(group, []).append(identity)
         return groups
 
     hints = []
-    if len(keys) == 1:
-        bg, ag = numeric_groups(removed), numeric_groups(added)
-        for core in bg.keys() & ag.keys():
-            if len(bg[core]) == len(ag[core]) == 1:
-                left, right = bg[core][0], ag[core][0]
-                if len(left) > len(right) and right == core:
-                    hints.append({"before_line": before[(left,)][0], "after_line": after[(right,)][0]})
+    if hint_offset is not None:
+        bg, ag = numeric_groups(removed, hint_offset), numeric_groups(added, hint_offset)
+        for group in bg.keys() & ag.keys():
+            if len(bg[group]) == len(ag[group]) == 1:
+                left, right = bg[group][0], ag[group][0]
+                if len(left[hint_offset]) > len(right[hint_offset]) and right[hint_offset] == group[hint_offset]:
+                    hints.append({"before_line": before[left][0], "after_line": after[right][0]})
     report = {
         "before_rows": len(before), "after_rows": len(after),
         "added_rows": len(added), "removed_rows": len(removed), "changed_rows": changed_rows,
@@ -129,6 +138,8 @@ def main():
     cli.add_argument("after")
     cli.add_argument("--key", required=True, action="append", metavar="COLUMN",
                      help="Stable row identifier column; repeat for a composite key")
+    cli.add_argument("--hint-leading-zero-key", action="append", default=[], metavar="COLUMN",
+                     help="Check one explicitly chosen composite key component for possible leading-zero loss")
     cli.add_argument("--watch-column", action="append", default=[], metavar="COLUMN",
                      help="Locate changes in a non-key column; repeat to watch more columns")
     cli.add_argument("--watch-cleared", action="append", default=[], metavar="COLUMN",
@@ -144,6 +155,8 @@ def main():
     cli.add_argument("--before-delimiter", choices=[",", ";", "tab"], default=",")
     cli.add_argument("--after-delimiter", choices=[",", ";", "tab"], default=",")
     args = cli.parse_args()
+    if len(args.hint_leading_zero_key) > 1:
+        cli.error("--hint-leading-zero-key may be specified only once")
     if args.allow_change and not args.exit_code:
         cli.error("--allow-change requires --exit-code")
     delim = {",": ",", ";": ";", "tab": "\t"}
@@ -152,7 +165,9 @@ def main():
                          delim[args.before_delimiter], delim[args.after_delimiter],
                          watch_columns=args.watch_column, watch_cleared=args.watch_cleared,
                          check_column_order=args.check_column_order,
-                         show_row_lines=args.show_row_lines, allowed_columns=args.allow_change)
+                         show_row_lines=args.show_row_lines, allowed_columns=args.allow_change,
+                         hint_leading_zero_key=(args.hint_leading_zero_key[0]
+                                                if args.hint_leading_zero_key else None))
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2
