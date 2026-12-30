@@ -471,6 +471,30 @@ class ExportTests(unittest.TestCase):
         for value in ("00123", "North", "South"):
             self.assertNotIn(value, allowed.stdout)
 
+    def test_composite_quick_start_clean_and_damaged(self):
+        before = "SKU,Location,Proposed\n00123,North,6\n00123,South,8\n"
+        clean = "SKU,Location,Proposed\n00123,South,8\n00123,North,6\n"
+        damaged = "SKU,Location,Proposed\n123,South,8\n123,North,6\n"
+        flags = ("--hint-leading-zero-key", "SKU", "--show-row-lines", "--exit-code")
+        keys = ("SKU", "Location")
+        for after, expected, hints, lines in (
+            (clean, 0, [], []),
+            (damaged, 1, [{"before_line": 2, "after_line": 3},
+                          {"before_line": 3, "after_line": 2}], [2, 3]),
+        ):
+            with self.subTest(expected=expected):
+                p = self.policy_cli(before, after, flags, keys=keys)
+                r = json.loads(p.stdout)
+                self.assertEqual(p.returncode, expected)
+                self.assertEqual(p.stderr, "")
+                self.assertEqual((r["added_rows"], r["removed_rows"], r["changed_rows"]),
+                                 (len(lines), len(lines), 0))
+                self.assertEqual(r["possible_leading_zero_loss"], hints)
+                self.assertEqual(r["added_after_lines"], lines)
+                self.assertEqual(r["removed_before_lines"], lines)
+                for value in ("00123", "123", "North", "South"):
+                    self.assertNotIn(value, p.stdout)
+
     def test_composite_zero_hint_is_opt_in_and_only_adds_hints(self):
         before = "SKU,Location,Proposed\n00123,North,6\n00123,South,8\n"
         after = "SKU,Location,Proposed\n123,South,8\n123,North,6\n"

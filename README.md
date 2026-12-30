@@ -20,8 +20,9 @@ column names, and physical line numbers for potential ID damage, but does not
 include cell values. Key values are always compared as exact strings. A possible
 leading-zero loss is a review hint, not an automatic match or repair. This hint
 is automatic for single-column keys; for a composite key it is disabled
-unless you explicitly select one component with `--hint-leading-zero-key`. Sheet Drift loads both files into memory and is intended for small
-and medium exports.
+unless you explicitly select one component with `--hint-leading-zero-key`.
+Sheet Drift loads both files into memory and is intended for small and medium
+exports.
 
 ### Try a tab-separated example
 
@@ -42,11 +43,11 @@ values. These sample files are not a marketplace import template.
 1. Install [Python for Windows](https://www.python.org/downloads/windows/) 3.10
    or later. Open PowerShell and check that `py --version` reports a supported
    version (see the [Python on Windows guide](https://docs.python.org/3/using/windows.html)).
-2. Download [the tested December 26, 2026 source ZIP](https://github.com/naurich677/Sheet-drift/archive/6d90d5b3700aa1bc745eb4e26a627aaf771d0ca8.zip)
+2. Download [the tested December 29, 2026 source ZIP](https://github.com/naurich677/Sheet-drift/archive/3b34726e29d99d3eb6682055e9950ad366e615ad.zip)
    and extract it. This pinned snapshot includes the program, tests, and both
    pairs of demo files; it requires neither Git nor additional Python packages.
-   Older snapshots may not support `--watch-cleared` or `--show-row-lines`;
-   use this ZIP for the examples below.
+   This snapshot includes `--allow-change` and `--hint-leading-zero-key`;
+   older ZIPs may not. Use this ZIP for the examples below.
 3. Open the extracted folder containing `sheet_drift.py` in File Explorer.
    Type `powershell` in its address bar and press Enter to open PowerShell there.
 4. Run:
@@ -76,6 +77,39 @@ The report leaves cell values out, but headers and file paths in errors may
 still be sensitive. This ZIP was tested with Python on Linux, including an
 extracted path with spaces and non-ASCII characters. The PowerShell steps
 are documented for Windows; they have not been run on a Windows machine.
+
+### Run a clean-versus-damaged CSV demo without Git
+
+Use the December 29 ZIP above. In PowerShell, from the extracted folder,
+paste the following block to create three small **invented** CSVs in a new
+temporary folder (no existing files are overwritten):
+
+```powershell
+$demo = Join-Path ([System.IO.Path]::GetTempPath()) ("sheet-drift-demo-" + [guid]::NewGuid().ToString())
+New-Item -ItemType Directory -Path $demo | Out-Null
+$before = Join-Path $demo "before.csv"
+$clean = Join-Path $demo "clean.csv"
+$damaged = Join-Path $demo "damaged.csv"
+@("SKU,Location,Proposed", "00123,North,6", "00123,South,8") | Set-Content -LiteralPath $before -Encoding ascii
+@("SKU,Location,Proposed", "00123,South,8", "00123,North,6") | Set-Content -LiteralPath $clean -Encoding ascii
+@("SKU,Location,Proposed", "123,South,8", "123,North,6") | Set-Content -LiteralPath $damaged -Encoding ascii
+py .\sheet_drift.py $before $clean --key SKU --key Location --hint-leading-zero-key SKU --show-row-lines --exit-code
+$LASTEXITCODE
+py .\sheet_drift.py $before $damaged --key SKU --key Location --hint-leading-zero-key SKU --show-row-lines --exit-code
+$LASTEXITCODE
+```
+
+| Result | Added | Removed | Changed | Possible zero-loss line pairs (before → after) | Exit status |
+|---|---:|---:|---:|---|---:|
+| Clean (row reorder only) | 0 | 0 | 0 | None | 0 |
+| Damaged (both SKUs lost zeros) | 2 | 2 | 0 | 2 → 3, 3 → 2 | 1 |
+
+The damaged report also gives `added_after_lines: [2, 3]` and
+`removed_before_lines: [2, 3]`. It never exposes SKU or location values.
+A hint is not a matched row, a repair, or a valid-import guarantee.
+The demo creates its own files; these three CSVs are not included in the
+December 29 archive. The CLI results were verified with Python on Linux;
+the PowerShell setup itself has not been run on Windows.
 
 ### When one column isn't unique
 
@@ -133,8 +167,19 @@ after value must equal the before value with all leading zeros removed
 unmatched record on each side; ambiguous groups yield no hint. This is a
 review suggestion, not a match, repair, diagnosis, or import validation.
 Neither key values nor cell contents are included, and exit policies and
-other report fields are unchanged. The December 26 pinned Windows ZIP
-predates this flag; use a current checkout.
+other report fields are unchanged. The pinned Windows ZIP above supports
+this flag.
+
+### Preserve identifiers before saving CSV
+
+In [LibreOffice Calc's Text Import dialog](https://help.libreoffice.org/latest/en-US/text/shared/00/00000208.html?DbPAR=CALC&System=WIN),
+select the identifier column in the preview and explicitly set its type to
+Text. Turning off special-number detection alone still permits decimal
+conversion. In [Excel Power Query's Text/CSV import](https://learn.microsoft.com/en-us/power-query/connectors/text-csv),
+you can disable automatic type inference so columns start as text.
+Keep the original export, edit a copy, and compare the actual saved CSV,
+not just its displayed formatting. These are documented import precautions;
+no spreadsheet application round trip has been tested by this demo.
 
 ## Why this problem
 
@@ -300,5 +345,5 @@ under the column-only policy; inspect the full report, including
 `watched_cleared`. Once intended edits are finalized, compare the approved
 proposal to the final import copy **without** an allowance to check for
 further changes. This is a local file comparison, not an inventory validator
-or a guarantee of safe import. The December 26 pinned Windows example ZIP
-above predates this option; use a current checkout for the new flag.
+or a guarantee of safe import. The pinned Windows ZIP above supports this
+option.
