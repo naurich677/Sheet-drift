@@ -171,7 +171,15 @@ def main():
     except (OSError, UnicodeError, csv.Error, ValueError) as error:
         print(f"sheet-drift: {error}", file=sys.stderr)
         return 2
-    print(json.dumps(report, ensure_ascii=False, indent=2))
+    # Preserve readable Unicode where stdout supports it. Check strictly before
+    # writing so a legacy pipe encoding cannot drop or replace column names.
+    output = json.dumps(report, ensure_ascii=False, indent=2)
+    if sys.stdout.encoding:
+        try:
+            output.encode(sys.stdout.encoding, errors="strict")
+        except UnicodeEncodeError:
+            output = json.dumps(report, ensure_ascii=True, indent=2)
+    print(output)
     if args.exit_code:
         structural_drift = any(report.get(field) for field in (
             "added_rows", "removed_rows", "added_columns", "removed_columns",

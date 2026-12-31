@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -57,6 +58,46 @@ class ExportTests(unittest.TestCase):
                             str(self.before), str(self.after), "--key", "id", "--after-delimiter", ";"],
                            capture_output=True, text=True, check=True)
         self.assertEqual(json.loads(p.stdout)["possible_leading_zero_loss"][0]["after_line"], 2)
+
+    def test_cli_report_survives_restricted_stdout_encoding(self):
+        self.before.write_text("SKU,Орналасу,Өнім\nA1,Астана,Дәптер\n", encoding="utf-8")
+        self.after.write_text("SKU,Орналасу,Өнім\nA1,Астана,Қалам\n", encoding="utf-8")
+        cmd = [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+               str(self.before), str(self.after), "--key", "SKU",
+               "--key", "Орналасу", "--watch-column", "Өнім", "--exit-code"]
+        expected = compare(self.before, self.after, ("SKU", "Орналасу"),
+                           watch_columns=["Өнім"])
+        self.assertEqual(expected["changes_by_column"], {"Өнім": 1})
+        self.assertEqual(expected["watched_changes"],
+                         [{"column": "Өнім", "before_line": 2, "after_line": 2}])
+        for encoding in ("utf-8", "ascii", "cp1251", "ascii:replace",
+                         "ascii:ignore", "ascii:backslashreplace"):
+            for extra, status in [([], 1), (["--allow-change", "Өнім"], 0)]:
+                with self.subTest(encoding=encoding, status=status):
+                    p = subprocess.run(cmd + extra, capture_output=True,
+                                       env={**os.environ, "PYTHONIOENCODING": encoding})
+                    self.assertEqual(p.returncode, status)
+                    self.assertEqual(p.stderr, b"")
+                    decoded = p.stdout.decode(encoding.split(":")[0])
+                    self.assertEqual(json.loads(decoded), expected)
+                    self.assertEqual(decoded.splitlines(),
+                                     json.dumps(expected, ensure_ascii=encoding != "utf-8",
+                                                indent=2).splitlines())
+                    for value in ("A1", "Астана", "Дәптер", "Қалам"):
+                        self.assertNotIn(value, decoded)
+
+    def test_cli_keeps_unicode_when_legacy_stdout_can_encode_it(self):
+        self.before.write_text("id,Имя\nA,One\n", encoding="utf-8")
+        self.after.write_text("id,Имя\nA,Two\n", encoding="utf-8")
+        p = subprocess.run(
+            [sys.executable, str(Path(__file__).with_name("sheet_drift.py")),
+             str(self.before), str(self.after), "--key", "id"],
+            env={**os.environ, "PYTHONIOENCODING": "cp1251"}, capture_output=True)
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.stderr, b"")
+        decoded = p.stdout.decode("cp1251")
+        self.assertIn('"Имя"', decoded)
+        self.assertEqual(json.loads(decoded), compare(self.before, self.after, "id"))
 
     def test_composite_key_inventory_cli(self):
         self.before.write_text("SKU,Location,On hand (new)\n00124,Ottawa,7\n00124,New York,4\n")

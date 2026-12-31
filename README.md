@@ -318,6 +318,16 @@ returns `2` and prints an error instead of a JSON report. Without
 Use this as a signal to stop and review the report before importing, not as
 a guarantee that an import will succeed.
 
+Reports retain readable Unicode when the standard-output encoding supports
+it. If a column name cannot be represented (for example, Kazakh `Өнім`
+in a legacy code-page pipe), the current CLI emits standard JSON Unicode
+escapes, so parsing restores the exact names rather than replacing them or
+mistaking an encoding exception for drift. Counts and exit policies are
+unchanged. Always check that a captured report parses as JSON as well as
+checking its exit status; shell redirection may use a different file
+encoding. Restricted stdout codecs have been tested on Linux, not on
+Windows; the older pinned Windows ZIP above predates this safeguard.
+
 ### Allow intentional changes in specific columns
 
 When editing inventory quantities, you may want to stop a script if any
