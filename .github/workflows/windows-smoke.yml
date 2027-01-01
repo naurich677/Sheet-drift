@@ -1,0 +1,104 @@
+name: Windows no-Git smoke test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - sheet_drift.py
+      - test_sheet_drift.py
+      - README.md
+      - examples/**
+      - .github/workflows/windows-smoke.yml
+
+permissions: {}
+
+jobs:
+  no-git:
+    runs-on: windows-2025
+    timeout-minutes: 5
+    steps:
+      - name: Verify the documented ZIP and current source with Windows PowerShell
+        shell: powershell
+        env:
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSVersionTable.PSVersion
+          py --version
+          if ($LASTEXITCODE -ne 0) { throw 'Python launcher missing' }
+          py -c "import sys; assert sys.version_info >= (3, 10)"
+          if ($LASTEXITCODE -ne 0) { throw 'Python 3.10+ required' }
+
+          $root = Join-Path $env:RUNNER_TEMP ("Sheet Drift " + [char]0x04E8 + " " + [guid]::NewGuid().ToString())
+          New-Item -ItemType Directory -Path $root | Out-Null
+          function Get-SourceZip([string]$sha) {
+            if ($sha -notmatch '^[0-9a-f]{40}$') { throw 'Expected a full commit SHA' }
+            $zip = Join-Path $root "$sha.zip"
+            Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/naurich677/Sheet-drift/archive/$sha.zip" -OutFile $zip
+            Expand-Archive -LiteralPath $zip -DestinationPath $root
+            return (Join-Path $root "Sheet-drift-$sha")
+          }
+          function Assert-Counts($report, $added, $removed, $changed) {
+            if ($report.added_rows -ne $added -or $report.removed_rows -ne $removed -or $report.changed_rows -ne $changed) {
+              throw 'Unexpected report counts'
+            }
+          }
+          $pinned = Get-SourceZip '3b34726e29d99d3eb6682055e9950ad366e615ad'
+          Push-Location $pinned
+          try {
+            py -m unittest -q
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned test suite failed' }
+
+            $raw = py .\sheet_drift.py .\examples\before.tsv .\examples\after.tsv --key product-id --before-delimiter tab --after-delimiter tab --watch-column quantity --show-row-lines
+            $status = $LASTEXITCODE
+            if ($status -ne 0) { throw 'TSV demo failed' }
+            $report = ($raw -join "`n") | ConvertFrom-Json
+            Assert-Counts $report 1 1 1
+            if (($report.added_after_lines -join ',') -ne '3' -or ($report.removed_before_lines -join ',') -ne '2') { throw 'TSV row lines differ' }
+
+            $raw = py .\sheet_drift.py .\examples\supplier-before.csv .\examples\supplier-after.csv --key record_ref --watch-column supplier_code --exit-code
+            $status = $LASTEXITCODE
+            if ($status -ne 1) { throw 'Supplier demo should return drift' }
+            $report = ($raw -join "`n") | ConvertFrom-Json
+            Assert-Counts $report 0 0 2
+
+            $demo = Join-Path ([System.IO.Path]::GetTempPath()) ("sheet-drift-demo-" + [guid]::NewGuid().ToString())
+            New-Item -ItemType Directory -Path $demo | Out-Null
+            $before = Join-Path $demo "before.csv"
+            $clean = Join-Path $demo "clean.csv"
+            $damaged = Join-Path $demo "damaged.csv"
+            @("SKU,Location,Proposed", "00123,North,6", "00123,South,8") | Set-Content -LiteralPath $before -Encoding ascii
+            @("SKU,Location,Proposed", "00123,South,8", "00123,North,6") | Set-Content -LiteralPath $clean -Encoding ascii
+            @("SKU,Location,Proposed", "123,South,8", "123,North,6") | Set-Content -LiteralPath $damaged -Encoding ascii
+            $raw = py .\sheet_drift.py $before $clean --key SKU --key Location --hint-leading-zero-key SKU --show-row-lines --exit-code
+            $status = $LASTEXITCODE
+            if ($status -ne 0) { throw 'Clean demo must return zero' }
+            $report = ($raw -join "`n") | ConvertFrom-Json
+            Assert-Counts $report 0 0 0
+            if (@($report.possible_leading_zero_loss).Count -ne 0) { throw 'Clean demo has hints' }
+
+            $raw = py .\sheet_drift.py $before $damaged --key SKU --key Location --hint-leading-zero-key SKU --show-row-lines --exit-code
+            $status = $LASTEXITCODE
+            if ($status -ne 1) { throw 'Damaged demo must return one' }
+            $report = ($raw -join "`n") | ConvertFrom-Json
+            Assert-Counts $report 2 2 0
+            $pairs = @($report.possible_leading_zero_loss | ForEach-Object { "$($_.before_line):$($_.after_line)" }) -join ','
+            if ($pairs -ne '2:3,3:2' -or ($report.added_after_lines -join ',') -ne '2,3' -or ($report.removed_before_lines -join ',') -ne '2,3') {
+              throw 'Damaged demo line hints differ'
+            }
+            if (($raw -join "`n") -match '00123|North|South') { throw 'Unexpected cell values' }
+            Write-Host 'Pinned ZIP and all documented synthetic examples passed.'
+          } finally {
+            Pop-Location
+          }
+
+          $current = Get-SourceZip $env:CURRENT_SHA
+          Push-Location $current
+          try {
+            py -m unittest -q
+            if ($LASTEXITCODE -ne 0) { throw 'Current test suite failed' }
+            Write-Host 'Current ZIP tests passed, including restricted stdout codecs.'
+          } finally {
+            Pop-Location
+          }
+          exit 0
