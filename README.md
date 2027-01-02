@@ -43,11 +43,12 @@ values. These sample files are not a marketplace import template.
 1. Install [Python for Windows](https://www.python.org/downloads/windows/) 3.10
    or later. Open PowerShell and check that `py --version` reports a supported
    version (see the [Python on Windows guide](https://docs.python.org/3/using/windows.html)).
-2. Download [the tested December 29, 2026 source ZIP](https://github.com/naurich677/Sheet-drift/archive/3b34726e29d99d3eb6682055e9950ad366e615ad.zip)
+2. Download [the tested January 1, 2027 source ZIP](https://github.com/naurich677/Sheet-drift/archive/23f8957a88b25d728c3e85799fde86fed6df4b5e.zip)
    and extract it. This pinned snapshot includes the program, tests, and both
    pairs of demo files; it requires neither Git nor additional Python packages.
    This snapshot includes `--allow-change` and `--hint-leading-zero-key`;
-   older ZIPs may not. Use this ZIP for the examples below.
+   it also includes the Unicode report safeguard described below. Older ZIPs
+   may lack these fixes. Use this ZIP for the examples below.
 3. Open the extracted folder containing `sheet_drift.py` in File Explorer.
    Type `powershell` in its address bar and press Enter to open PowerShell there.
 4. Run:
@@ -77,10 +78,15 @@ The report leaves cell values out, but headers and file paths in errors may
 still be sensitive. This ZIP was tested with Python on Linux, including an
 extracted path with spaces and non-ASCII characters. The PowerShell steps
 are documented for Windows; they have not been run on a Windows machine.
+The optional GitHub Actions Windows smoke check compares the pinned archive
+and current source on a standard Windows Server runner. The first run was
+blocked before a runner started; it has been switched to
+[manual execution](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+to avoid repeated failed checks. There is no confirmed Windows result yet.
 
 ### Run a clean-versus-damaged CSV demo without Git
 
-Use the December 29 ZIP above. In PowerShell, from the extracted folder,
+Use the January 1 ZIP above. In PowerShell, from the extracted folder,
 paste the following block to create three small **invented** CSVs in a new
 temporary folder (no existing files are overwritten):
 
@@ -108,7 +114,7 @@ The damaged report also gives `added_after_lines: [2, 3]` and
 `removed_before_lines: [2, 3]`. It never exposes SKU or location values.
 A hint is not a matched row, a repair, or a valid-import guarantee.
 The demo creates its own files; these three CSVs are not included in the
-December 29 archive. The CLI results were verified with Python on Linux;
+January 1 archive. The CLI results were verified with Python on Linux;
 the PowerShell setup itself has not been run on Windows.
 
 ### When one column isn't unique
@@ -326,7 +332,7 @@ mistaking an encoding exception for drift. Counts and exit policies are
 unchanged. Always check that a captured report parses as JSON as well as
 checking its exit status; shell redirection may use a different file
 encoding. Restricted stdout codecs have been tested on Linux, not on
-Windows; the older pinned Windows ZIP above predates this safeguard.
+Windows; the January 1 pinned ZIP above includes this safeguard.
 
 ### Allow intentional changes in specific columns
 

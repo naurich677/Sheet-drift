@@ -1,14 +1,8 @@
 name: Windows no-Git smoke test
 
+# Manual only while the first hosted check remains blocked.
 on:
-  push:
-    branches: [main]
-    paths:
-      - sheet_drift.py
-      - test_sheet_drift.py
-      - README.md
-      - examples/**
-      - .github/workflows/windows-smoke.yml
+  workflow_dispatch:
 
 permissions: {}
 
@@ -43,7 +37,7 @@ jobs:
               throw 'Unexpected report counts'
             }
           }
-          $pinned = Get-SourceZip '3b34726e29d99d3eb6682055e9950ad366e615ad'
+          $pinned = Get-SourceZip '23f8957a88b25d728c3e85799fde86fed6df4b5e'
           Push-Location $pinned
           try {
             py -m unittest -q
